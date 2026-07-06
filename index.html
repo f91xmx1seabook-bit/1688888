@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>單字保衛戰：太空版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        body { font-family: 'Orbitron', sans-serif; }
+        .falling-word { position: absolute; font-size: 1.5rem; font-weight: bold; text-shadow: 0 0 10px #00f3ff; pointer-events: none; }
+        .neon-border { border: 1px solid #00f3ff; box-shadow: 0 0 10px #00f3ff; }
+        .glass { background: rgba(17, 24, 39, 0.7); backdrop-filter: blur(10px); }
+    </style>
+</head>
+<body class="bg-gray-950 text-cyan-400 h-screen flex flex-col overflow-hidden">
+
+    <div class="flex justify-between items-center p-4 bg-gray-900/80 border-b border-cyan-900">
+        <div class="text-2xl font-bold tracking-widest text-white">SPACE DEFENSE</div>
+        <div id="status-bar" class="flex gap-6 text-lg">
+            <span>❤️ <span id="lives">3</span></span>
+            <span>⏱️ <span id="timer">30</span>s</span>
+        </div>
+        <div id="score" class="text-xl font-bold text-cyan-400">SCORE: 0</div>
+    </div>
+
+    <div class="flex-grow flex flex-col md:flex-row overflow-hidden">
+        <!-- 遊戲區 -->
+        <div id="game-area" class="flex-grow relative border-r border-cyan-900 bg-black">
+            <div id="start-screen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 z-20">
+                <h1 class="text-5xl font-bold mb-8 text-white animate-pulse">單字保衛戰</h1>
+                <button onclick="startGame()" class="bg-cyan-600 hover:bg-cyan-500 px-10 py-4 rounded-lg text-2xl font-bold shadow-lg shadow-cyan-500/50">啟動遊戲</button>
+            </div>
+            
+            <div id="game-over-screen" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-black/90 z-20 p-6">
+                <h2 class="text-4xl mb-4 text-red-500">MISSION FAILED</h2>
+                <input type="text" id="playerName" placeholder="輸入駕駛代號" class="bg-gray-800 text-white p-2 rounded mb-4 w-64 text-center border border-cyan-500">
+                <button onclick="saveAndRestart()" class="bg-cyan-600 px-8 py-2 rounded mb-2">儲存紀錄</button>
+                <button onclick="resetToStart()" class="text-gray-400 hover:text-white">回到首頁</button>
+            </div>
+        </div>
+
+        <!-- 排行榜區 -->
+        <div class="w-full md:w-64 bg-gray-900/50 p-4 border-l border-cyan-900 glass">
+            <h3 class="text-xl font-bold mb-4 text-white border-b border-cyan-900 pb-2">排行榜 (TOP 5)</h3>
+            <div id="leaderboard" class="space-y-2 text-sm text-cyan-200"></div>
+        </div>
+    </div>
+
+    <div id="keyboard" class="p-4 bg-gray-950 border-t border-cyan-900 flex flex-col gap-2 items-center">
+        <div class="flex gap-1" id="row1"></div>
+        <div class="flex gap-1" id="row2"></div>
+        <div class="flex gap-1" id="row3"></div>
+    </div>
+
+    <script>
+        const words = ["APPLE", "BANANA", "TIGER", "HOUSE", "MOUSE", "SCHOOL", "FRIEND", "WATER", "CHAIR", "TABLE"];
+        const rows = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
+        let activeWords = [], score = 0, lives = 3, timeLeft = 30, gameActive = false, timerInterval;
+
+        const gameArea = document.getElementById('game-area');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const timerEl = document.getElementById('timer');
+        const livesEl = document.getElementById('lives');
+        const scoreEl = document.getElementById('score');
+        const leaderboardEl = document.getElementById('leaderboard');
+
+        function renderLeaderboard() {
+            const scores = JSON.parse(localStorage.getItem('spaceScores') || '[]');
+            leaderboardEl.innerHTML = scores.sort((a, b) => b.score - a.score).slice(0, 5)
+                .map((s, i) => `<div class="flex justify-between"><span>${i+1}. ${s.name}</span><span>${s.score}</span></div>`).join('');
+        }
+
+        function initKeyboard() {
+            rows.forEach((row, idx) => {
+                const container = document.getElementById(`row${idx + 1}`);
+                row.split("").forEach(char => {
+                    const btn = document.createElement('button');
+                    btn.textContent = char;
+                    btn.className = "w-8 h-10 sm:w-10 sm:h-10 bg-gray-800 border border-cyan-900 rounded hover:bg-cyan-900 transition text-cyan-200";
+                    btn.onclick = () => handleInput(char, btn);
+                    btn.id = `key-${char}`;
+                    container.appendChild(btn);
+                });
+            });
+        }
+
+        function startGame() {
+            score = 0; lives = 3; timeLeft = 30; gameActive = true;
+            scoreEl.textContent = `SCORE: 0`;
+            livesEl.textContent = 3;
+            timerEl.textContent = 30;
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            activeWords.forEach(w => w.el.remove());
+            activeWords = [];
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                timerEl.textContent = timeLeft;
+                if (timeLeft <= 0) endGame("時間到！");
+            }, 1000);
+            requestAnimationFrame(update);
+            spawnWord();
+        }
+
+        function spawnWord() {
+            if (!gameActive) return;
+            const original = words[Math.floor(Math.random() * words.length)];
+            const hiddenIdx = Math.floor(Math.random() * original.length);
+            const el = document.createElement('div');
+            el.className = "falling-word text-white";
+            el.style.left = Math.random() * (gameArea.clientWidth - 100) + "px";
+            el.dataset.word = original;
+            el.dataset.hidden = original[hiddenIdx];
+            el.textContent = original.split("").map((c, i) => i === hiddenIdx ? "_" : c).join(" ");
+            gameArea.appendChild(el);
+            activeWords.push({ el, top: 0, speed: 1.5 + Math.random() * 1.5 });
+            setTimeout(spawnWord, 1800);
+        }
+
+        function handleInput(char, btn) {
+            if (!gameActive) return;
+            let found = false;
+            activeWords.forEach((item, index) => {
+                if (item.el.dataset.hidden === char) {
+                    // 語音播放
+                    const utterance = new SpeechSynthesisUtterance(item.el.dataset.word);
+                    utterance.lang = 'en-US';
+                    window.speechSynthesis.speak(utterance);
+                    
+                    item.el.className = "falling-word text-green-400";
+                    item.el.textContent = item.el.dataset.word;
+                    score += 10;
+                    scoreEl.textContent = `SCORE: ${score}`;
+                    setTimeout(() => { item.el.remove(); activeWords.splice(index, 1); }, 300);
+                    found = true;
+                }
+            });
+            if (!found) {
+                btn.classList.replace('bg-gray-800', 'bg-red-900');
+                setTimeout(() => btn.classList.replace('bg-red-900', 'bg-gray-800'), 200);
+            }
+        }
+
+        function update() {
+            if (!gameActive) return;
+            activeWords.forEach((item, index) => {
+                item.top += item.speed;
+                item.el.style.top = item.top + "px";
+                if (item.top > gameArea.clientHeight - 50) {
+                    item.el.remove();
+                    activeWords.splice(index, 1);
+                    lives--;
+                    livesEl.textContent = lives;
+                    if (lives <= 0) endGame("護盾失效！");
+                }
+            });
+            requestAnimationFrame(update);
+        }
+
+        function endGame(msg) {
+            gameActive = false;
+            clearInterval(timerInterval);
+            gameOverScreen.classList.remove('hidden');
+            gameOverScreen.querySelector('h2').textContent = msg + " | 分數: " + score;
+        }
+
+        function saveAndRestart() {
+            const name = document.getElementById('playerName').value || "ANONYMOUS";
+            const scores = JSON.parse(localStorage.getItem('spaceScores') || '[]');
+            scores.push({ name, score });
+            localStorage.setItem('spaceScores', JSON.stringify(scores));
+            resetToStart();
+        }
+
+        function resetToStart() {
+            gameActive = false;
+            startScreen.classList.remove('hidden');
+            gameOverScreen.classList.add('hidden');
+            renderLeaderboard();
+        }
+
+        window.addEventListener('keydown', (e) => {
+            const char = e.key.toUpperCase();
+            const btn = document.getElementById(`key-${char}`);
+            if (btn) handleInput(char, btn);
+        });
+
+        initKeyboard();
+        renderLeaderboard();
+    </script>
+</body>
+</html>
